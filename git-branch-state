@@ -1,0 +1,768 @@
+#!/usr/bin/env bash
+# ─────────────────────────────────────────────────────────────
+# git-branch-state
+# Branch-specific local state for Git — without commits.
+# https://github.com/user/git-branch-state
+# ─────────────────────────────────────────────────────────────
+set -euo pipefail
+
+VERSION="1.0.0"
+STORE_DIR_NAME="branch-state"
+CONFIG_FILENAME="config"
+STORE_SUBDIR="store"
+
+# ─── Colors ──────────────────────────────────────────────────
+if [[ -t 1 ]]; then
+  RED='\033[0;31m'
+  GREEN='\033[0;32m'
+  YELLOW='\033[0;33m'
+  BLUE='\033[0;34m'
+  CYAN='\033[0;36m'
+  BOLD='\033[1m'
+  DIM='\033[2m'
+  RESET='\033[0m'
+else
+  RED='' GREEN='' YELLOW='' BLUE='' CYAN='' BOLD='' DIM='' RESET=''
+fi
+
+# ─── Helpers ─────────────────────────────────────────────────
+info()    { echo -e "${GREEN}●${RESET} $*"; }
+warn()    { echo -e "${YELLOW}●${RESET} $*"; }
+error()   { echo -e "${RED}●${RESET} $*" >&2; }
+debug()   { [[ "${GIT_BRANCH_STATE_DEBUG:-}" == "1" ]] && echo -e "${DIM}  [debug] $*${RESET}" >&2 || true; }
+heading() { echo -e "\n${BOLD}${CYAN}$*${RESET}"; }
+
+die() {
+  error "$@"
+  exit 1
+}
+
+# ─── Git Helpers ─────────────────────────────────────────────
+ensure_git_repo() {
+  git rev-parse --git-dir &>/dev/null || die "Not a Git repository."
+}
+
+get_git_dir() {
+  git rev-parse --git-dir 2>/dev/null
+}
+
+get_repo_root() {
+  git rev-parse --show-toplevel 2>/dev/null
+}
+
+get_current_branch() {
+  local branch
+  branch=$(git symbolic-ref --short HEAD 2>/dev/null) || branch=$(git rev-parse --short HEAD 2>/dev/null) || branch="DETACHED"
+  echo "$branch"
+}
+
+# Sanitize branch name for filesystem paths: feature/foo → feature--foo
+sanitize_branch() {
+  echo "$1" | sed 's|/|--|g'
+}
+
+# ─── Path Helpers ────────────────────────────────────────────
+get_state_dir() {
+  echo "$(get_git_dir)/${STORE_DIR_NAME}"
+}
+
+get_config_path() {
+  echo "$(get_state_dir)/${CONFIG_FILENAME}"
+}
+
+get_store_root() {
+  echo "$(get_state_dir)/${STORE_SUBDIR}"
+}
+
+get_branch_store() {
+  local branch="$1"
+  echo "$(get_store_root)/$(sanitize_branch "$branch")"
+}
+
+# ─── Config Management ──────────────────────────────────────
+get_tracked_dirs() {
+  local config
+  config="$(get_config_path)"
+  if [[ -f "$config" ]]; then
+    grep -v '^\s*$' "$config" | grep -v '^\s*#' | sort -u || true
+  fi
+}
+
+is_tracked() {
+  local dir="$1"
+  local config
+  config="$(get_config_path)"
+  [[ -f "$config" ]] && grep -qx "$dir" "$config"
+}
+
+add_tracked_dir() {
+  local dir="$1"
+  local config
+  config="$(get_config_path)"
+  mkdir -p "$(dirname "$config")"
+  if ! is_tracked "$dir"; then
+    echo "$dir" >> "$config"
+    return 0
+  fi
+  return 1
+}
+
+remove_tracked_dir() {
+  local dir="$1"
+  local config
+  config="$(get_config_path)"
+  if [[ -f "$config" ]] && is_tracked "$dir"; then
+    local tmp="${config}.tmp"
+    grep -vx "$dir" "$config" > "$tmp" || true
+    mv "$tmp" "$config"
+    return 0
+  fi
+  return 1
+}
+
+# ─── Core State Operations ───────────────────────────────────
+save_state() {
+  local branch="$1"
+  local repo_root
+  repo_root="$(get_repo_root)"
+  local branch_store
+  branch_store="$(get_branch_store "$branch")"
+
+  local dirs
+  dirs="$(get_tracked_dirs)"
+  [[ -z "$dirs" ]] && return 0
+
+  debug "Saving state for branch: $branch"
+
+  # Always create branch store dir to mark this branch as visited
+  mkdir -p "$branch_store"
+
+  while IFS= read -r dir; do
+    local src="${repo_root}/${dir}"
+    local dest="${branch_store}/${dir}"
+
+    if [[ -e "$src" ]]; then
+      debug "  Saving: $dir"
+      mkdir -p "$(dirname "$dest")"
+      # Remove old stored version, then copy fresh
+      rm -rf "$dest"
+      cp -a "$src" "$dest"
+    else
+      debug "  Skip (not found): $dir"
+    fi
+  done <<< "$dirs"
+}
+
+restore_state() {
+  local branch="$1"
+  local repo_root
+  repo_root="$(get_repo_root)"
+  local branch_store
+  branch_store="$(get_branch_store "$branch")"
+
+  local dirs
+  dirs="$(get_tracked_dirs)"
+  [[ -z "$dirs" ]] && return 0
+
+  debug "Restoring state for branch: $branch"
+
+  while IFS= read -r dir; do
+    local src="${branch_store}/${dir}"
+    local dest="${repo_root}/${dir}"
+
+    if [[ -e "$src" ]]; then
+      debug "  Restoring: $dir"
+      rm -rf "$dest"
+      cp -a "$src" "$dest"
+    elif [[ -e "$dest" ]]; then
+      # Branch was visited but this dir didn't exist on it — remove
+      debug "  Removing: $dir (did not exist on this branch)"
+      rm -rf "$dest"
+    else
+      debug "  Skip: $dir (not present anywhere)"
+    fi
+  done <<< "$dirs"
+}
+
+
+# ─── Hook Content ────────────────────────────────────────────
+HOOK_MARKER="# >>> git-branch-state-hook >>>"
+HOOK_MARKER_END="# <<< git-branch-state-hook <<<"
+
+generate_hook_block() {
+  local hook_type="$1"
+  cat <<'HOOKEOF'
+# >>> git-branch-state-hook >>>
+# Managed by git-branch-state — do not edit this block
+if command -v git-branch-state &>/dev/null; then
+  git-branch-state hook HOOK_TYPE "$@"
+fi
+# <<< git-branch-state-hook <<<
+HOOKEOF
+}
+
+install_hook() {
+  local hooks_dir="$1"
+  local hook_type="$2"
+  local hook_file="${hooks_dir}/${hook_type}"
+
+  mkdir -p "$hooks_dir"
+
+  local block
+  block="$(generate_hook_block "$hook_type" | sed "s/HOOK_TYPE/${hook_type}/g")"
+
+  if [[ -f "$hook_file" ]]; then
+    # Check if our block already exists
+    if grep -q "$HOOK_MARKER" "$hook_file"; then
+      debug "Hook already installed: $hook_type"
+      return 0
+    fi
+    # Append to existing hook
+    echo "" >> "$hook_file"
+    echo "$block" >> "$hook_file"
+    debug "Appended to existing hook: $hook_type"
+  else
+    # Create new hook
+    echo "#!/usr/bin/env bash" > "$hook_file"
+    echo "$block" >> "$hook_file"
+    debug "Created new hook: $hook_type"
+  fi
+
+  chmod +x "$hook_file"
+}
+
+uninstall_hook() {
+  local hooks_dir="$1"
+  local hook_type="$2"
+  local hook_file="${hooks_dir}/${hook_type}"
+
+  [[ ! -f "$hook_file" ]] && return 0
+
+  if grep -q "$HOOK_MARKER" "$hook_file"; then
+    # Remove our block
+    local tmp="${hook_file}.tmp"
+    sed "\|${HOOK_MARKER}|,\|${HOOK_MARKER_END}|d" "$hook_file" > "$tmp"
+
+    # If only shebang remains, remove the file
+    local lines
+    lines=$(grep -cv '^\s*$' "$tmp" || true)
+    if [[ "$lines" -le 1 ]]; then
+      rm -f "$hook_file" "$tmp"
+      debug "Removed hook file: $hook_type"
+    else
+      mv "$tmp" "$hook_file"
+      debug "Removed our block from: $hook_type"
+    fi
+  fi
+}
+
+# ─── Commands ────────────────────────────────────────────────
+
+cmd_init() {
+  local global=false
+  local force=false
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --global|-g) global=true; shift ;;
+      --force|-f)  force=true; shift ;;
+      *) die "Unknown option: $1" ;;
+    esac
+  done
+
+  local hooks=("post-checkout" "post-merge" "post-rewrite")
+
+  if [[ "$global" == true ]]; then
+    local global_hooks_dir="${XDG_CONFIG_HOME:-$HOME/.config}/git-branch-state/hooks"
+    local current_hooks_path
+    current_hooks_path="$(git config --global core.hooksPath 2>/dev/null || true)"
+
+    if [[ -n "$current_hooks_path" && "$current_hooks_path" != "$global_hooks_dir" && "$force" != true ]]; then
+      warn "Global core.hooksPath is already set to: ${BOLD}${current_hooks_path}${RESET}"
+      warn "Use ${BOLD}--force${RESET} to override, or install per-repo instead."
+      return 1
+    fi
+
+    mkdir -p "$global_hooks_dir"
+
+    for hook in "${hooks[@]}"; do
+      install_hook "$global_hooks_dir" "$hook"
+    done
+
+    git config --global core.hooksPath "$global_hooks_dir"
+    info "Global hooks installed at: ${BOLD}${global_hooks_dir}${RESET}"
+    info "All new and existing repos will use git-branch-state."
+    echo ""
+    warn "Note: This sets ${BOLD}core.hooksPath${RESET} globally."
+    warn "Repo-local hooks in ${DIM}.git/hooks/${RESET} will be bypassed."
+    warn "Use ${BOLD}git branch-state init${RESET} (without --global) for per-repo setup."
+  else
+    ensure_git_repo
+    local hooks_dir
+    hooks_dir="$(get_git_dir)/hooks"
+
+    for hook in "${hooks[@]}"; do
+      install_hook "$hooks_dir" "$hook"
+    done
+
+    # Initialize state directory and default config
+    local state_dir
+    state_dir="$(get_state_dir)"
+    mkdir -p "${state_dir}/${STORE_SUBDIR}"
+
+    # Add .agent as default tracked dir if config doesn't exist
+    local config
+    config="$(get_config_path)"
+    if [[ ! -f "$config" ]]; then
+      echo ".agent" > "$config"
+      info "Default tracked directory: ${BOLD}.agent${RESET}"
+    fi
+
+    # Record current branch for tracking
+    local branch_file="${state_dir}/current-branch"
+    get_current_branch > "$branch_file"
+
+    # Ensure tracked dirs are in .gitignore
+    _update_gitignore
+
+    info "Initialized git-branch-state in this repository."
+    echo ""
+    echo -e "  ${DIM}Hooks installed: ${hooks[*]}${RESET}"
+    echo -e "  ${DIM}State stored in: .git/${STORE_DIR_NAME}/${RESET}"
+    echo ""
+    echo -e "  Next: ${BOLD}git branch-state add <dir>${RESET} to track more directories"
+  fi
+}
+
+cmd_deinit() {
+  local global=false
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --global|-g) global=true; shift ;;
+      *) die "Unknown option: $1" ;;
+    esac
+  done
+
+  local hooks=("post-checkout" "post-merge" "post-rewrite")
+
+  if [[ "$global" == true ]]; then
+    local global_hooks_dir="${XDG_CONFIG_HOME:-$HOME/.config}/git-branch-state/hooks"
+
+    for hook in "${hooks[@]}"; do
+      uninstall_hook "$global_hooks_dir" "$hook"
+    done
+
+    local current
+    current="$(git config --global core.hooksPath 2>/dev/null || true)"
+    if [[ "$current" == "$global_hooks_dir" ]]; then
+      git config --global --unset core.hooksPath
+    fi
+
+    info "Global hooks removed."
+  else
+    ensure_git_repo
+    local hooks_dir
+    hooks_dir="$(get_git_dir)/hooks"
+
+    for hook in "${hooks[@]}"; do
+      uninstall_hook "$hooks_dir" "$hook"
+    done
+
+    info "Hooks removed from this repository."
+    echo -e "  ${DIM}Stored state in .git/${STORE_DIR_NAME}/ was preserved.${RESET}"
+    echo -e "  ${DIM}Run ${BOLD}git branch-state clean --all${RESET}${DIM} to remove it.${RESET}"
+  fi
+}
+
+cmd_add() {
+  ensure_git_repo
+  [[ $# -eq 0 ]] && die "Usage: git branch-state add <directory> [<directory>...]"
+
+  for dir in "$@"; do
+    # Normalize: strip trailing slash
+    dir="${dir%/}"
+
+    # Validate
+    [[ "$dir" == "." || "$dir" == ".." || "$dir" == ".git" ]] && {
+      error "Cannot track: $dir"
+      continue
+    }
+
+    if add_tracked_dir "$dir"; then
+      info "Now tracking: ${BOLD}${dir}${RESET}"
+    else
+      warn "Already tracking: ${dir}"
+    fi
+  done
+
+  _update_gitignore
+}
+
+cmd_remove() {
+  ensure_git_repo
+  [[ $# -eq 0 ]] && die "Usage: git branch-state remove <directory> [<directory>...]"
+
+  for dir in "$@"; do
+    dir="${dir%/}"
+
+    if remove_tracked_dir "$dir"; then
+      info "Stopped tracking: ${BOLD}${dir}${RESET}"
+    else
+      warn "Not tracked: ${dir}"
+    fi
+  done
+}
+
+cmd_list() {
+  ensure_git_repo
+  local dirs
+  dirs="$(get_tracked_dirs)"
+
+  if [[ -z "$dirs" ]]; then
+    echo -e "${DIM}No directories tracked.${RESET}"
+    echo -e "${DIM}Run: git branch-state add <directory>${RESET}"
+    return
+  fi
+
+  local branch
+  branch="$(get_current_branch)"
+  local repo_root
+  repo_root="$(get_repo_root)"
+
+  heading "Tracked Directories"
+  echo ""
+
+  while IFS= read -r dir; do
+    local status=""
+    if [[ -e "${repo_root}/${dir}" ]]; then
+      local size
+      size=$(du -sh "${repo_root}/${dir}" 2>/dev/null | cut -f1 || echo "?")
+      status="${GREEN}exists${RESET} (${size})"
+    else
+      status="${DIM}not present${RESET}"
+    fi
+    echo -e "  ${BOLD}${dir}${RESET}  →  ${status}"
+  done <<< "$dirs"
+  echo ""
+}
+
+cmd_status() {
+  ensure_git_repo
+
+  local branch
+  branch="$(get_current_branch)"
+  local repo_root
+  repo_root="$(get_repo_root)"
+  local store_root
+  store_root="$(get_store_root)"
+
+  heading "git-branch-state"
+  echo ""
+  echo -e "  ${BOLD}Branch:${RESET}  $branch"
+  echo -e "  ${BOLD}Repo:${RESET}    $(get_repo_root)"
+  echo ""
+
+  # Show tracked dirs
+  local dirs
+  dirs="$(get_tracked_dirs)"
+
+  if [[ -z "$dirs" ]]; then
+    echo -e "  ${DIM}No directories tracked.${RESET}"
+    echo ""
+    return
+  fi
+
+  echo -e "  ${BOLD}Tracked:${RESET}"
+  while IFS= read -r dir; do
+    local icon="○"
+    if [[ -e "${repo_root}/${dir}" ]]; then
+      icon="${GREEN}●${RESET}"
+    fi
+    echo -e "    ${icon} ${dir}"
+  done <<< "$dirs"
+  echo ""
+
+  # Show branches with stored state
+  if [[ -d "$store_root" ]]; then
+    echo -e "  ${BOLD}Stored state for:${RESET}"
+    local found=false
+    for branch_dir in "$store_root"/*/; do
+      [[ ! -d "$branch_dir" ]] && continue
+      found=true
+      local stored_branch
+      stored_branch=$(basename "$branch_dir" | sed 's|--|/|g')
+      local count
+      count=$(find "$branch_dir" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+      local total_size
+      total_size=$(du -sh "$branch_dir" 2>/dev/null | cut -f1 || echo "?")
+
+      local marker=""
+      if [[ "$stored_branch" == "$branch" ]]; then
+        marker=" ${CYAN}← current${RESET}"
+      fi
+      echo -e "    ${BLUE}↳${RESET} ${stored_branch}  ${DIM}(${count} dirs, ${total_size})${RESET}${marker}"
+    done
+    if [[ "$found" == false ]]; then
+      echo -e "    ${DIM}(none yet)${RESET}"
+    fi
+  fi
+  echo ""
+}
+
+cmd_save() {
+  ensure_git_repo
+  local branch
+  branch="$(get_current_branch)"
+  save_state "$branch"
+  info "Saved state for branch: ${BOLD}${branch}${RESET}"
+}
+
+cmd_restore() {
+  ensure_git_repo
+  local branch
+  branch="$(get_current_branch)"
+  restore_state "$branch"
+  info "Restored state for branch: ${BOLD}${branch}${RESET}"
+}
+
+cmd_clean() {
+  ensure_git_repo
+  local clean_all=false
+  local target_branch=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --all|-a) clean_all=true; shift ;;
+      *)        target_branch="$1"; shift ;;
+    esac
+  done
+
+  local store_root
+  store_root="$(get_store_root)"
+
+  if [[ "$clean_all" == true ]]; then
+    if [[ -d "$store_root" ]]; then
+      rm -rf "$store_root"
+      mkdir -p "$store_root"
+      info "Cleared all stored state."
+    else
+      warn "No stored state found."
+    fi
+  elif [[ -n "$target_branch" ]]; then
+    local branch_store
+    branch_store="$(get_branch_store "$target_branch")"
+    if [[ -d "$branch_store" ]]; then
+      rm -rf "$branch_store"
+      info "Cleared stored state for branch: ${BOLD}${target_branch}${RESET}"
+    else
+      warn "No stored state for branch: ${target_branch}"
+    fi
+  else
+    die "Usage: git branch-state clean <branch> | --all"
+  fi
+}
+
+cmd_hook() {
+  ensure_git_repo
+  local hook_type="${1:-}"
+  shift || true
+
+  local dirs
+  dirs="$(get_tracked_dirs)"
+  [[ -z "$dirs" ]] && return 0
+
+  local state_dir
+  state_dir="$(get_state_dir)"
+  local branch_file="${state_dir}/current-branch"
+
+  case "$hook_type" in
+    post-checkout)
+      local prev_ref="${1:-}"
+      local new_ref="${2:-}"
+      local flag="${3:-0}"
+
+      # Only act on branch checkouts (flag=1), not file checkouts (flag=0)
+      [[ "$flag" != "1" ]] && return 0
+
+      local new_branch
+      new_branch="$(get_current_branch)"
+
+      # Read the ACTUAL previous branch from our tracking file
+      # (git name-rev is unreliable when branches share the same commit)
+      local prev_branch=""
+      if [[ -f "$branch_file" ]]; then
+        prev_branch="$(cat "$branch_file")"
+      fi
+
+      # Update tracking file immediately
+      echo "$new_branch" > "$branch_file"
+
+      # Skip if same branch or no previous branch recorded
+      [[ -z "$prev_branch" ]] && {
+        debug "post-checkout: first tracked switch, recording branch: $new_branch"
+        return 0
+      }
+      [[ "$prev_branch" == "$new_branch" ]] && return 0
+
+      debug "post-checkout: $prev_branch → $new_branch"
+
+      # Save state for the branch we're leaving
+      save_state "$prev_branch"
+
+      # Restore state for the new branch (only if stored state exists)
+      local branch_store
+      branch_store="$(get_branch_store "$new_branch")"
+      if [[ -d "$branch_store" ]]; then
+        restore_state "$new_branch"
+      else
+        debug "First visit to branch '$new_branch' — inheriting current state"
+      fi
+      ;;
+
+    post-merge)
+      # After merge, ensure current branch state is consistent
+      local branch
+      branch="$(get_current_branch)"
+      debug "post-merge: restoring state for $branch"
+      local branch_store
+      branch_store="$(get_branch_store "$branch")"
+      if [[ -d "$branch_store" ]]; then
+        restore_state "$branch"
+      fi
+      ;;
+
+    post-rewrite)
+      # After rebase/amend, restore state for current branch
+      local branch
+      branch="$(get_current_branch)"
+      debug "post-rewrite: restoring state for $branch"
+      local branch_store
+      branch_store="$(get_branch_store "$branch")"
+      if [[ -d "$branch_store" ]]; then
+        restore_state "$branch"
+      fi
+      ;;
+
+    *)
+      debug "Unknown hook type: $hook_type"
+      ;;
+  esac
+}
+
+# ─── .gitignore management ──────────────────────────────────
+_update_gitignore() {
+  local repo_root
+  repo_root="$(get_repo_root)"
+  local gitignore="${repo_root}/.gitignore"
+  local dirs
+  dirs="$(get_tracked_dirs)"
+
+  [[ -z "$dirs" ]] && return 0
+
+  # Ensure .gitignore exists
+  touch "$gitignore"
+
+  local marker="# git-branch-state tracked dirs"
+  local marker_end="# end-git-branch-state"
+
+  # Remove existing block if present
+  if grep -q "$marker" "$gitignore"; then
+    local tmp="${gitignore}.tmp"
+    sed "\|${marker}|,\|${marker_end}|d" "$gitignore" > "$tmp"
+    mv "$tmp" "$gitignore"
+  fi
+
+  # Append block
+  {
+    echo ""
+    echo "$marker"
+    while IFS= read -r dir; do
+      echo "/${dir}/"
+    done <<< "$dirs"
+    echo "$marker_end"
+  } >> "$gitignore"
+}
+
+cmd_version() {
+  echo "git-branch-state v${VERSION}"
+}
+
+cmd_help() {
+  cat <<EOF
+${BOLD}git-branch-state${RESET} v${VERSION}
+Branch-specific local state for Git — without commits.
+
+${BOLD}USAGE${RESET}
+  git branch-state <command> [options]
+
+${BOLD}SETUP${RESET}
+  init [--global]       Initialize hooks (per-repo or global)
+  deinit [--global]     Remove hooks
+
+${BOLD}TRACKING${RESET}
+  add <dir> [...]       Track directory for branch-specific state
+  remove <dir> [...]    Stop tracking directory
+  list                  List tracked directories
+
+${BOLD}STATE${RESET}
+  status                Show current state overview
+  save                  Manually save current branch state
+  restore               Manually restore current branch state
+  clean <branch|--all>  Remove stored state
+
+${BOLD}OPTIONS${RESET}
+  --version, -v         Show version
+  --help, -h            Show this help
+
+${BOLD}ENVIRONMENT${RESET}
+  GIT_BRANCH_STATE_DEBUG=1   Enable debug output
+
+${BOLD}EXAMPLES${RESET}
+  ${DIM}# Set up in a repo${RESET}
+  git branch-state init
+  git branch-state add .agent
+
+  ${DIM}# Track additional directories${RESET}
+  git branch-state add .env.local .cache
+
+  ${DIM}# Check what's stored${RESET}
+  git branch-state status
+
+  ${DIM}# Clean up state for a deleted branch${RESET}
+  git branch-state clean feature/old-branch
+
+  ${DIM}# Manual save/restore (e.g., after stash pop)${RESET}
+  git branch-state restore
+
+EOF
+}
+
+# ─── Main ────────────────────────────────────────────────────
+main() {
+  local cmd="${1:-help}"
+  shift || true
+
+  case "$cmd" in
+    init)      cmd_init "$@" ;;
+    deinit)    cmd_deinit "$@" ;;
+    add)       cmd_add "$@" ;;
+    remove|rm) cmd_remove "$@" ;;
+    list|ls)   cmd_list "$@" ;;
+    status|st) cmd_status "$@" ;;
+    save)      cmd_save "$@" ;;
+    restore)   cmd_restore "$@" ;;
+    clean)     cmd_clean "$@" ;;
+    hook)      cmd_hook "$@" ;;
+    version|-v|--version) cmd_version ;;
+    help|-h|--help)       cmd_help ;;
+    *)
+      error "Unknown command: $cmd"
+      echo ""
+      cmd_help
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"

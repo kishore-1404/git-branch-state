@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check bash version
+        run: bash --version
+
+      - name: Check git version
+        run: git --version
+
+      - name: Run tests
+        run: |
+          chmod +x tests/run.sh
+          chmod +x git-branch-state
+          bash tests/run.sh
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ShellCheck
+        run: sudo apt-get install -y shellcheck
+
+      - name: Lint git-branch-state
+        run: shellcheck -s bash -S warning git-branch-state
+
+      - name: Lint install.sh
+        run: shellcheck -s bash -S warning install.sh
+
+      - name: Lint uninstall.sh
+        run: shellcheck -s bash -S warning uninstall.sh
+
+      - name: Lint test suite
+        run: shellcheck -s bash -S warning tests/run.sh

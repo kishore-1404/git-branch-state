@@ -1,0 +1,73 @@
+#compdef git-branch-state
+# ─────────────────────────────────────────────────────────────
+# Zsh completion for git-branch-state
+# Copy to a directory in your $fpath, e.g.:
+#   cp _git-branch-state ~/.zsh/completions/
+#   Then add to .zshrc: fpath=(~/.zsh/completions $fpath)
+# ─────────────────────────────────────────────────────────────
+
+_git-branch-state() {
+  local -a commands
+  commands=(
+    'init:Set up hooks in current repo (or --global)'
+    'deinit:Remove hooks from current repo (or --global)'
+    'add:Track a directory for branch-specific state'
+    'remove:Stop tracking a directory'
+    'list:List tracked directories'
+    'status:Show current state overview'
+    'save:Manually save current branch state'
+    'restore:Manually restore current branch state'
+    'clean:Remove stored state for a branch'
+    'version:Show version'
+    'help:Show help'
+  )
+
+  _arguments -C \
+    '1:command:->command' \
+    '*::arg:->args'
+
+  case $state in
+    command)
+      _describe -t commands 'git-branch-state command' commands
+      ;;
+    args)
+      case ${words[1]} in
+        init|deinit)
+          _arguments \
+            '--global[Apply globally to all repos]' \
+            '--force[Force override existing hooks path]'
+          ;;
+        add)
+          _directories
+          ;;
+        remove|rm)
+          # Complete from tracked directories
+          local git_dir
+          git_dir=$(git rev-parse --git-dir 2>/dev/null)
+          if [[ -n "$git_dir" && -f "$git_dir/branch-state/config" ]]; then
+            local -a tracked
+            tracked=(${(f)"$(grep -v '^\s*$' "$git_dir/branch-state/config" | grep -v '^\s*#')"})
+            _describe -t tracked 'tracked directory' tracked
+          fi
+          ;;
+        clean)
+          local git_dir
+          git_dir=$(git rev-parse --git-dir 2>/dev/null)
+          local -a options=('--all:Remove all stored state')
+          if [[ -n "$git_dir" && -d "$git_dir/branch-state/store" ]]; then
+            local -a branches
+            for dir in "$git_dir/branch-state/store"/*/; do
+              [[ -d "$dir" ]] || continue
+              local name=$(basename "$dir" | sed 's|--|/|g')
+              branches+=("$name")
+            done
+            _describe -t branches 'stored branch' branches
+          fi
+          _describe -t options 'option' options
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_git-branch-state "$@"
