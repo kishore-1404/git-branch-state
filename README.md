@@ -1,53 +1,107 @@
-# git-branch-state
+<div align="center">
 
-**Branch-specific local state for Git — without commits.**
+# 🌿 git-branch-state
 
-Make your local files follow your Git branches.
+### **Branch-specific local state for Git — without commits**
+
+<p align="center">
+  <em>Switch branches. Keep your local context intact. Automatically.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kishore-1404/git-branch-state/blob/main/LICENSE">
+    <img alt="License" src="https://img.shields.io/github/license/kishore-1404/git-branch-state?style=for-the-badge">
+  </a>
+  <a href="https://github.com/kishore-1404/git-branch-state/stargazers">
+    <img alt="Stars" src="https://img.shields.io/github/stars/kishore-1404/git-branch-state?style=for-the-badge">
+  </a>
+  <a href="https://github.com/kishore-1404/git-branch-state/network/members">
+    <img alt="Forks" src="https://img.shields.io/github/forks/kishore-1404/git-branch-state?style=for-the-badge">
+  </a>
+  <a href="https://github.com/kishore-1404/git-branch-state/issues">
+    <img alt="Issues" src="https://img.shields.io/github/issues/kishore-1404/git-branch-state?style=for-the-badge">
+  </a>
+</p>
+
+</div>
 
 ---
 
-Git tracks code. But it can't give you different local files per branch. `git-branch-state` fills that gap — it automatically saves and restores directories like `.agent/`, `.env.local`, or `.cache/` when you switch branches, without ever touching Git history.
+## ✨ Why this exists
 
-## The Problem
+Git is incredible at tracking **code**, but it does not natively track branch-specific local runtime context like:
 
-| What you need | Git support |
-|---|---|
-| Different local config per branch | ❌ |
-| Local-only files tied to branches | ❌ |
-| State that follows branch switching | ❌ |
+- `.agent/` memory and prompts
+- `.env.local` secrets/config
+- `.cache/` build artifacts
+- scratch notes and branch-local files
 
-**git-branch-state solves this.**
+That’s where **`git-branch-state`** comes in.
 
-## How It Works
+> It automatically saves and restores local directories per branch, so your local workspace follows your Git branch — without touching commits, history, or remotes.
+
+---
+
+## 🎬 See it in action
+
+> Replace this placeholder with your demo GIF (recommended: 10–20 sec loop)
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/assets/demo.gif" alt="git-branch-state demo" width="900"/>
+</p>
+
+### What you see above:
+- switch to `feature-x` → branch-local `.agent/` appears  
+- switch back to `main` → `main` context is restored  
+- zero commits, zero stash juggling, zero manual copy/paste  
+
+---
+
+## 🧠 The core idea
 
 ```bash
-git checkout feature-x     # Your .agent/ is saved, feature-x's .agent/ is restored
-git checkout main          # feature-x's .agent/ is saved, main's .agent/ is restored
+git checkout feature-x   # saves current branch local state, restores feature-x state
+git checkout main        # saves feature-x state, restores main state
 ```
 
-That's it. Fully automatic via Git hooks.
+That’s it.  
+`git-branch-state` runs via Git hooks and keeps local state under:
 
-- **Saves** tracked directories when you leave a branch
-- **Restores** them when you return
-- **Stores** everything locally in `.git/branch-state/`
-- **Never** stages, commits, or pushes anything
+```text
+.git/branch-state/
+```
 
-## Install
+✅ Local only  
+✅ Branch scoped  
+✅ Automatic  
+✅ Git-history safe  
+
+---
+
+## ���� Feature highlights
+
+- 🪝 **Hook-based automation** (`post-checkout`, `post-merge`, `post-rewrite`)
+- 🧩 **Track one or many directories** (`.agent`, `.env.local`, `.cache`, `.notes`, ...)
+- 🔒 **Never staged/committed/pushed** (stored under `.git/`)
+- 🌍 **Per-repo or global setup**
+- 🧹 **State cleanup commands**
+- ⚡ **Simple CLI with shell completions**
+
+---
+
+## 🚀 Installation
+
+### One-line install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/install.sh | bash
 ```
 
-### Manual Install
+### Manual install
 
 ```bash
-# Download the script
 curl -fsSL https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/git-branch-state -o ~/.local/bin/git-branch-state
-
-# Make it executable
 chmod +x ~/.local/bin/git-branch-state
-
-# Ensure ~/.local/bin is in your PATH
 ```
 
 ### Uninstall
@@ -56,122 +110,125 @@ chmod +x ~/.local/bin/git-branch-state
 curl -fsSL https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/uninstall.sh | bash
 ```
 
-## Quick Start
+---
+
+## ⚡ 60-second quick start
 
 ```bash
-# Initialize in your repo
-cd your-repo
+# 1) inside your repo
 git branch-state init
 
-# .agent is tracked by default. Add more directories:
-git branch-state add .env.local
-git branch-state add .cache
+# 2) track local-only files/folders
+git branch-state add .env.local .cache .notes
 
-# That's it. Switch branches and your state follows.
+# 3) switch branches as usual
 git checkout -b feature-x
-# → .agent/ state saved for main, fresh start on feature-x
-
-echo "feature-x context" > .agent/context.md
-git checkout main
-# → .agent/ now has main's original content
-
-git checkout feature-x
-# → .agent/context.md is back with "feature-x context"
 ```
 
-## Commands
+Now each branch gets its own saved local state automatically.
+
+---
+
+## 🛠 Command reference
 
 ### Setup
 
 ```bash
-git branch-state init              # Set up hooks in current repo
-git branch-state init --global     # Set up global hooks (all repos)
-git branch-state deinit            # Remove hooks from current repo
-git branch-state deinit --global   # Remove global hooks
+git branch-state init
+git branch-state init --global
+git branch-state deinit
+git branch-state deinit --global
 ```
 
-### Track Directories
+### Track directories
 
 ```bash
-git branch-state add <dir>                   # Start tracking a directory
-git branch-state add .env.local .cache .notes # Track multiple at once
-git branch-state remove <dir>                # Stop tracking
-git branch-state list                        # Show tracked directories
+git branch-state add <dir>
+git branch-state add .env.local .cache .notes
+git branch-state remove <dir>
+git branch-state list
 ```
 
-### State Management
+### State operations
 
 ```bash
-git branch-state status            # Full overview: branch, tracked dirs, stored state
-git branch-state save              # Manually save current state
-git branch-state restore           # Manually restore (useful after stash pop)
-git branch-state clean <branch>    # Remove stored state for a branch
-git branch-state clean --all       # Remove all stored state
+git branch-state status
+git branch-state save
+git branch-state restore
+git branch-state clean <branch>
+git branch-state clean --all
 ```
 
-## Use Cases
+---
 
-### AI Agent Context (`.agent/`)
-Keep different AI contexts, memory files, and configurations per branch. Your agent remembers what you were working on when you return to a branch.
+## 🧪 Real-world use cases
 
-### Environment Files (`.env.local`)
-Different API keys, database URLs, or feature flags per branch. No more manually editing `.env.local` when switching between features.
+### 🤖 AI workflows (`.agent/`)
+Keep branch-specific prompts, memory, and context.  
+When you return to a branch, your AI session context returns too.
 
-### Build Cache (`.cache/`)
-Branch-specific build artifacts. Switch from a React branch to a Vue branch without cache conflicts.
+### 🔐 Environment configs (`.env.local`)
+Different API keys, toggles, and endpoints per branch without edits every time.
 
-### Working Notes (`.notes/`)
-Keep branch-specific TODO lists, scratch files, and design notes that travel with the branch.
+### 🏗 Build outputs (`.cache/`)
+Avoid cache collisions across branches with different stacks/dependencies.
 
-## Supported Git Events
+### 📝 Local planning (`.notes/`)
+Maintain branch-scoped TODOs and scratch notes.
 
-`git-branch-state` responds to:
+---
 
-| Event | Hook | What Happens |
+## ⚙️ Events & hook behavior
+
+| Git event | Hook | Action |
 |---|---|---|
-| `git checkout` / `git switch` | `post-checkout` | Save old state → restore new state |
-| `git merge` | `post-merge` | Restore current branch state |
-| `git rebase` | `post-rewrite` | Restore current branch state |
-| `git stash pop` | — | Run `git branch-state restore` manually |
+| `git checkout` / `git switch` | `post-checkout` | save old state → restore new |
+| `git merge` | `post-merge` | restore current branch |
+| `git rebase` | `post-rewrite` | restore current branch |
+| `git stash pop` | _(no hook)_ | run `git branch-state restore` manually |
 
-## How State is Stored
+---
 
-Everything lives inside `.git/branch-state/` (never committed):
+## 🗂 Storage model
+
+All state is stored inside `.git/branch-state/` (never committed):
 
 ```text
 .git/branch-state/
-├── config                    # Tracked directories (one per line)
+├── config
 └── store/
     ├── main/
-    │   └── .agent/           # main's .agent state
+    │   └── .agent/
     ├── feature--auth/
-    │   └── .agent/           # feature/auth's .agent state
+    │   └── .agent/
     └── develop/
         ├── .agent/
         └── .cache/
 ```
 
-Branch names with slashes (`feature/auth`) are stored with double dashes (`feature--auth`).
+> Branch names with `/` are encoded as `--` (e.g. `feature/auth` → `feature--auth`).
 
-## Global vs Per-Repo Setup
+---
 
-### Per-Repo (recommended)
+## 🌍 Global vs per-repo
+
+### Per-repo (recommended)
 ```bash
-cd my-repo
 git branch-state init
 ```
-Installs hooks only in this repository. Safe, isolated, no side effects.
 
 ### Global
 ```bash
 git branch-state init --global
 ```
-Sets `core.hooksPath` globally — all repos get `git-branch-state` hooks.  
-Note: this overrides repo-local hooks in `.git/hooks/`.
 
-## .gitignore
+> Global mode sets `core.hooksPath` and may override existing hook setup in other repos.
 
-When you track a directory, `git branch-state` automatically adds it to your `.gitignore`. Entries are managed between marker comments:
+---
+
+## 🧾 `.gitignore` integration
+
+Tracked entries are auto-managed in `.gitignore` between markers:
 
 ```gitignore
 # git-branch-state tracked dirs
@@ -180,13 +237,12 @@ When you track a directory, `git branch-state` automatically adds it to your `.g
 # end-git-branch-state
 ```
 
-## Shell Completions
+---
 
-Tab completions are installed automatically for your detected shell. For manual setup:
+## 🐚 Shell completions
 
 ### Bash
 ```bash
-# Download to bash completions directory
 mkdir -p ~/.local/share/bash-completion/completions
 curl -fsSL https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/completions/git-branch-state.bash \
   -o ~/.local/share/bash-completion/completions/git-branch-state
@@ -194,75 +250,75 @@ curl -fsSL https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/
 
 ### Zsh
 ```bash
-# Download to zsh completions directory
 mkdir -p ~/.zsh/completions
 curl -fsSL https://raw.githubusercontent.com/kishore-1404/git-branch-state/main/completions/_git-branch-state \
   -o ~/.zsh/completions/_git-branch-state
-
-# Add to .zshrc (if not already there)
 echo 'fpath=(~/.zsh/completions $fpath)' >> ~/.zshrc
 ```
 
-## Debugging
+---
 
-Enable debug output:
+## 🩺 Debug mode
 
 ```bash
 GIT_BRANCH_STATE_DEBUG=1 git checkout feature-x
 ```
 
-This shows exactly what's being saved and restored.
+Shows detailed save/restore flow.
 
-## FAQ
+---
 
-**Does this affect Git history?**  
-No. Everything is stored in `.git/branch-state/`, which Git ignores by design.
+## ❓FAQ
 
-**What happens on a new branch?**  
-The first time you switch to a new branch, your current tracked directories stay as-is (inherited from the parent branch). Once you switch away, the state is saved and restored on return.
+**Does this affect commits or Git history?**  
+No. Everything is local in `.git/branch-state/`.
 
-**What if I delete a branch?**  
-The stored state persists until you clean it: `git branch-state clean <branch-name>`.
+**What happens on a brand-new branch?**  
+First switch inherits current state; subsequent switches persist independently.
 
-**Does this work with worktrees?**  
-Each worktree has its own `.git` directory (or link), so each gets independent state. Yes, it works.
+**Does deleting a branch delete its local state?**  
+No. Clean manually with `git branch-state clean <branch>`.
 
-**Can multiple tracked directories be different per branch?**  
-The list of *tracked* directories is shared (per repo). The *contents* of those directories are branch-specific.
+**Does it work with worktrees?**  
+Yes. Worktrees maintain independent Git directories/state.
 
-**What about stash pop?**  
-`git stash pop` doesn't trigger Git hooks. Run `git branch-state restore` after a stash pop to sync state.
+**Why not just `git stash`?**  
+`stash` is manual and snapshot-based.  
+`git-branch-state` is automatic, branch-bound, and continuous.
 
-## What This Is NOT
+---
 
-- ❌ Not a Git replacement
-- ❌ Not version control for local files
-- ❌ Not syncing across machines
-- ❌ Not for shared/collaborative data
+## ✅ Requirements
 
-It is strictly: **local, ephemeral, branch-scoped state.**
-
-## Requirements
-
-- Git 2.9+ (hooks support)
+- Git 2.9+
 - Bash 4+
 - macOS, Linux, or WSL
 
-## Development
+---
+
+## 🧱 Development
 
 ```bash
-# Clone and test
 git clone https://github.com/kishore-1404/git-branch-state.git
 cd git-branch-state
 bash tests/run.sh
 ```
 
-The test suite covers branch switching, nested directories, hook chaining, and error handling.
+---
 
-## Contributing
+## 🤝 Contributing
 
-Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+Contributions are welcome!  
+Please read [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## License
+---
+
+## 📄 License
 
 MIT — see [LICENSE](LICENSE)
+
+---
+
+<div align="center">
+  <sub>Made with care for developers who context-switch fast ⚡</sub>
+</div>
